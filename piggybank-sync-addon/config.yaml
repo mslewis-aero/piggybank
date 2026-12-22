@@ -1,10 +1,9 @@
 name: "Piggy Bank Sync"
 description: "Local network sync server for the Piggy Bank family app"
-version: "1.0.0"
+version: "1.1.0"
 slug: "piggybank-sync"
 arch:
   - aarch64
-  - armv7
   - amd64
 ports:
   3456/tcp: 3456
@@ -12,6 +11,7 @@ ports_description:
   3456/tcp: "Sync server"
 map:
   - data:rw
+webui: "http://[HOST]:[PORT:3456]"
 startup: application
 boot: auto
 init: false

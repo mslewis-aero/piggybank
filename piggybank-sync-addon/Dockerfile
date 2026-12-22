@@ -1,5 +1,3 @@
-ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.21
-
 # Build stage: compile TypeScript and native modules with pinned Node 20
 FROM node:20-alpine AS builder
 
@@ -16,7 +14,7 @@ RUN npx tsc
 RUN npm prune --omit=dev
 
 # Runtime stage: HA base image with just Node and compiled artifacts
-FROM ${BUILD_FROM}
+FROM ghcr.io/home-assistant/base:3.21
 
 RUN apk add --no-cache libstdc++
 
@@ -26,6 +24,7 @@ COPY --from=builder /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY server/public ./public
 
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh

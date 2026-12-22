@@ -2,6 +2,7 @@ import express from "express";
 import { getDb } from "./db";
 import { performSync } from "./merge";
 import { advertise } from "./mdns";
+import { installRouter } from "./install";
 
 const PORT = parseInt(process.env.PORT || "3456", 10);
 
@@ -9,8 +10,10 @@ const app = express();
 app.use(express.json({ limit: "10mb" }));
 
 app.get("/health", (_req, res) => {
-  res.json({ status: "ok", version: "1.0.0" });
+  res.json({ status: "ok", version: "1.1.0" });
 });
+
+app.use(installRouter);
 
 app.post("/sync", (req, res) => {
   try {
