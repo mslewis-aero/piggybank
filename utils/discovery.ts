@@ -4,6 +4,9 @@ import Zeroconf from "react-native-zeroconf";
 const CACHE_KEY = "@piggybank_server";
 const MANUAL_KEY = "@piggybank_server_manual";
 const DISCOVERY_TIMEOUT = 3000;
+const DEFAULT_PORT = 3456;
+// Home Assistant's own name on the network, where the add-on runs.
+const FALLBACK_HOST = "homeassistant.local";
 
 export interface ServerAddress {
   host: string;
@@ -27,51 +30,81 @@ async function saveCachedAddress(addr: ServerAddress): Promise<void> {
 }
 
 async function checkHealth(addr: ServerAddress): Promise<boolean> {
+  const url = `${getServerUrl(addr)}/health`;
   try {
-    const res = await fetch(`http://${addr.host}:${addr.port}/health`, {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+    const res = await fetch(url, {
       method: "GET",
-      signal: AbortSignal.timeout(2000),
+      signal: controller.signal,
     });
+    clearTimeout(timer);
     return res.ok;
   } catch {
     return false;
   }
 }
 
-function discoverViaMdns(): Promise<ServerAddress | null> {
+/**
+ * Finds a server that actually answers. The add-on announces a container name
+ * and many addresses, most of which a phone can't reach, so every candidate is
+ * checked and the first healthy one wins.
+ */
+function discoverOnNetwork(): Promise<ServerAddress | null> {
   return new Promise((resolve) => {
     const zeroconf = new Zeroconf();
-    let resolved = false;
+    const tried = new Set<string>();
+    let pending = 0;
+    let scanning = true;
+    let done = false;
 
-    const cleanup = () => {
-      if (!resolved) {
-        resolved = true;
+    const finish = (addr: ServerAddress | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
         zeroconf.stop();
         zeroconf.removeAllListeners();
-      }
+      } catch {}
+      resolve(addr);
     };
 
+    const finishIfExhausted = () => {
+      if (!scanning && pending === 0) finish(null);
+    };
+
+    const tryAddress = async (addr: ServerAddress) => {
+      const key = getServerUrl(addr);
+      if (done || tried.has(key)) return;
+      tried.add(key);
+      pending++;
+      const healthy = await checkHealth(addr);
+      pending--;
+      if (healthy) finish(addr);
+      else finishIfExhausted();
+    };
+
+    const stopScanning = () => {
+      scanning = false;
+      finishIfExhausted();
+    };
+
+    const timer = setTimeout(stopScanning, DISCOVERY_TIMEOUT);
+
     zeroconf.on("resolved", (service: any) => {
-      if (resolved) return;
-      const host = service.host || service.addresses?.[0];
-      const port = service.port;
-      if (host && port) {
-        cleanup();
-        resolve({ host, port });
+      if (!service.port) return;
+      for (const host of [...(service.addresses ?? []), service.host]) {
+        if (host) tryAddress({ host, port: service.port });
       }
     });
+    zeroconf.on("error", stopScanning);
 
-    zeroconf.on("error", () => {
-      cleanup();
-      resolve(null);
-    });
-
-    setTimeout(() => {
-      cleanup();
-      resolve(null);
-    }, DISCOVERY_TIMEOUT);
-
-    zeroconf.scan("piggybank", "tcp", "local.");
+    tryAddress({ host: FALLBACK_HOST, port: DEFAULT_PORT });
+    try {
+      zeroconf.scan("piggybank", "tcp", "local.");
+    } catch {
+      stopScanning();
+    }
   });
 }
 
@@ -94,7 +127,7 @@ function parseAddress(input: string): ServerAddress | null {
   const trimmed = input.trim().replace(/^https?:\/\//, "");
   if (!trimmed) return null;
   const [host, portStr] = trimmed.split(":");
-  return { host, port: portStr ? parseInt(portStr, 10) : 3456 };
+  return { host, port: portStr ? parseInt(portStr, 10) : DEFAULT_PORT };
 }
 
 export async function discoverServer(): Promise<ServerAddress | null> {
@@ -116,9 +149,9 @@ export async function discoverServer(): Promise<ServerAddress | null> {
     return cachedAddress;
   }
 
-  // Priority 3: mDNS discovery
-  const discovered = await discoverViaMdns();
-  if (discovered && (await checkHealth(discovered))) {
+  // Priority 3: look for it on the network
+  const discovered = await discoverOnNetwork();
+  if (discovered) {
     cachedAddress = discovered;
     await saveCachedAddress(discovered);
     return discovered;
@@ -129,5 +162,6 @@ export async function discoverServer(): Promise<ServerAddress | null> {
 }
 
 export function getServerUrl(addr: ServerAddress): string {
-  return `http://${addr.host}:${addr.port}`;
+  const host = addr.host.includes(":") ? `[${addr.host}]` : addr.host;
+  return `http://${host}:${addr.port}`;
 }

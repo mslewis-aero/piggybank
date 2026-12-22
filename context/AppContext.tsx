@@ -8,20 +8,24 @@ import React, {
   useCallback,
   ReactNode,
 } from "react";
+import { AppState as RNAppState } from "react-native";
 import * as Crypto from "expo-crypto";
 import { AppState } from "../types";
 import { AppAction } from "./actions";
 import { DEFAULT_STATE, UNDELETABLE_CATEGORY_IDS } from "../utils/defaults";
 import { loadState, saveState } from "../utils/storage";
 import { performSync, SyncStatus } from "../utils/sync";
+import { mergeSyncedState } from "../utils/merge";
 
 function appReducer(state: AppState, action: AppAction): AppState {
   const now = new Date().toISOString();
 
   switch (action.type) {
     case "LOAD_STATE":
-    case "SYNC_STATE":
       return action.payload;
+
+    case "SYNC_STATE":
+      return mergeSyncedState(state, action.payload);
 
     case "ADD_KID":
       return {
@@ -151,8 +155,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, DEFAULT_STATE);
   const [isLoaded, setIsLoaded] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
-  const syncTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSyncingRef = useRef(false);
+  const skipNextSyncRef = useRef(false);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -162,9 +166,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSyncStatus("syncing");
 
     try {
-      const { mergedState, status } = await performSync(stateRef.current);
+      const sentState = stateRef.current;
+      const { mergedState, status } = await performSync(sentState);
       setSyncStatus(status);
       if (mergedState) {
+        // If the user changed something meanwhile, let the next effect sync it.
+        skipNextSyncRef.current = stateRef.current === sentState;
         dispatch({ type: "SYNC_STATE", payload: mergedState });
       }
     } catch {
@@ -173,13 +180,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       isSyncingRef.current = false;
     }
   }, []);
-
-  const debouncedSync = useCallback(() => {
-    if (syncTimeoutRef.current) {
-      clearTimeout(syncTimeoutRef.current);
-    }
-    syncTimeoutRef.current = setTimeout(doSync, SYNC_DEBOUNCE_MS);
-  }, [doSync]);
 
   // Load state and initial sync
   useEffect(() => {
@@ -196,7 +196,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [isLoaded, doSync]);
 
-  // Save and sync on state changes
+  // Save on state changes, sync only for local changes (not after SYNC_STATE)
   const prevStateRef = useRef(state);
   useEffect(() => {
     if (!isLoaded) return;
@@ -204,8 +204,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
     prevStateRef.current = state;
 
     saveState(state);
-    debouncedSync();
-  }, [state, isLoaded, debouncedSync]);
+
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+    doSync();
+  }, [state, isLoaded, doSync]);
+
+  // Auto-poll every 30s while app is in the foreground
+  useEffect(() => {
+    if (!isLoaded) return;
+
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    const startPolling = () => {
+      if (interval) return;
+      interval = setInterval(doSync, 30_000);
+    };
+
+    const stopPolling = () => {
+      if (interval) {
+        clearInterval(interval);
+        interval = null;
+      }
+    };
+
+    startPolling();
+
+    const subscription = RNAppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        doSync(); // sync immediately on foreground
+        startPolling();
+      } else {
+        stopPolling();
+      }
+    });
+
+    return () => {
+      stopPolling();
+      subscription.remove();
+    };
+  }, [isLoaded, doSync]);
 
   return (
     <AppContext.Provider value={{ state, dispatch, isLoaded, syncStatus, triggerSync: doSync }}>

@@ -1,6 +1,5 @@
 import { AppState } from "../types";
 import { discoverServer, getServerUrl } from "./discovery";
-import { saveState } from "./storage";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "offline";
 
@@ -15,6 +14,8 @@ export async function performSync(localState: AppState): Promise<{
 
   try {
     const url = getServerUrl(server);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(`${url}/sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -24,8 +25,9 @@ export async function performSync(localState: AppState): Promise<{
         categories: localState.categories,
         transactions: localState.transactions,
       }),
-      signal: AbortSignal.timeout(5000),
+      signal: controller.signal,
     });
+    clearTimeout(timer);
 
     if (!res.ok) {
       return { mergedState: null, status: "offline" };
@@ -39,7 +41,6 @@ export async function performSync(localState: AppState): Promise<{
       transactions: merged.transactions,
     };
 
-    await saveState(mergedState);
     return { mergedState, status: "synced" };
   } catch {
     return { mergedState: null, status: "offline" };

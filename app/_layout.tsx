@@ -1,6 +1,7 @@
 import React from "react";
 import { Stack } from "expo-router";
 import { AppProvider } from "../context/AppContext";
+import UpdateBanner from "../components/UpdateBanner";
 import { ThemeProvider, useTheme } from "../context/ThemeContext";
 
 function ThemedStack() {
@@ -72,6 +73,7 @@ export default function RootLayout() {
     <ThemeProvider>
       <AppProvider>
         <ThemedStack />
+        <UpdateBanner />
       </AppProvider>
     </ThemeProvider>
   );
