@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, TouchableOpacity, TextInput, StyleSheet, Keyboard } from "react-native";
+import { View, ScrollView, Text, TouchableOpacity, TextInput, StyleSheet, Keyboard } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import * as Updates from "expo-updates";
 import { useTheme } from "../../context/ThemeContext";
 import { useAppContext } from "../../context/AppContext";
 import { getManualAddress, setManualAddress } from "../../utils/discovery";
@@ -45,7 +46,11 @@ export default function SettingsScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.sectionTitle}>Sync</Text>
 
       <View style={styles.row}>
@@ -146,10 +151,19 @@ export default function SettingsScreen() {
         <Text style={styles.rowValue}>1.0.0</Text>
       </View>
 
+      {Updates.createdAt && (
+        <View style={styles.row}>
+          <Text style={styles.rowText}>Last updated</Text>
+          <Text style={styles.rowValue}>
+            {Updates.createdAt.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+          </Text>
+        </View>
+      )}
+
       <View style={styles.footer}>
         <Text style={styles.footerText}>Made with love for families</Text>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -158,6 +172,9 @@ const makeStyles = (colors: ThemeColors) =>
     container: {
       flex: 1,
       backgroundColor: colors.background,
+    },
+    content: {
+      flexGrow: 1,
       padding: Spacing.md,
     },
     sectionTitle: {
